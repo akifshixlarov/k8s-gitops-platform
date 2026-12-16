@@ -2,20 +2,34 @@
 
 import subprocess
 import sys
+from pathlib import Path
+
+import yaml
 
 CLUSTER = "devops-platform"
 NODE = f"{CLUSTER}-control-plane"
-IMAGES = (
+ROOT = Path(__file__).resolve().parents[1]
+ADDONS = (
     "registry.k8s.io/ingress-nginx/controller:v1.12.0",
     "registry.k8s.io/ingress-nginx/kube-webhook-certgen:v1.5.0",
     "registry.k8s.io/metrics-server/metrics-server:v0.7.2",
 )
 
 
-def import_amd64():
+def images():
+    app = yaml.safe_load((ROOT / "helm/app/values.yaml").read_text(encoding="utf-8"))
+    argo = yaml.safe_load((ROOT / "argocd/values.yaml").read_text(encoding="utf-8"))
+    yield from ADDONS
+    for image in (argo["global"]["image"], argo["redis"]["image"], app["image"]):
+        if not image["tag"] or image["tag"] == "latest":
+            sys.exit(f"Expected a pinned image tag for {image['repository']}")
+        yield f"{image['repository']}:{image['tag']}"
+
+
+def import_amd64(refs):
     # Docker Desktop can export a multi-arch index with only amd64 layers.
     # Keep the index digest, but don't ask ctr to unpack absent ARM layers.
-    with subprocess.Popen(["docker", "image", "save", *IMAGES], stdout=subprocess.PIPE) as archive:
+    with subprocess.Popen(["docker", "image", "save", *refs], stdout=subprocess.PIPE) as archive:
         try:
             subprocess.run(
                 ["docker", "exec", "-i", NODE, "ctr", "-n", "k8s.io", "images", "import",
@@ -32,26 +46,22 @@ def main():
     nodes = subprocess.check_output(["kind", "get", "nodes", "--name", CLUSTER], text=True)
     if nodes.split() != [NODE]:
         sys.exit(f"Expected only {NODE}. Check kind/cluster.yaml and the Docker context.")
-    for image in IMAGES:
+    refs = list(images())
+    for image in refs:
         subprocess.run(["docker", "pull", "--platform", "linux/amd64", image], check=True)
 
-    result = subprocess.run(
-        ["kind", "load", "docker-image", "--name", CLUSTER, *IMAGES],
-        stderr=subprocess.PIPE, text=True,
-    )
-    missing_digest = "ctr: content digest" in result.stderr and "not found" in result.stderr
-    if result.returncode and missing_digest:
-        print("Missing multi-platform content. Retrying with linux/amd64 only.", flush=True)
-        import_amd64()
+    # Skip the costly all-platform import on Docker Desktop's containerd store.
+    driver = subprocess.check_output(["docker", "info", "--format", "{{json .DriverStatus}}"])
+    if b"containerd.snapshotter" in driver:
+        import_amd64(refs)
     else:
-        sys.stderr.write(result.stderr)
-        result.check_returncode()
+        subprocess.run(["kind", "load", "docker-image", "--name", CLUSTER, *refs], check=True)
 
     # The ingress manifest references repo@digest, not just repo:tag.
     # ctr can give the digest an import-<date> name on a fresh node.
     ctr = ["docker", "exec", NODE, "ctr", "-n", "k8s.io", "images"]
     names = subprocess.check_output([*ctr, "ls", "-q"], text=True).splitlines()
-    for image in IMAGES:
+    for image in refs:
         digest = subprocess.check_output(
             ["docker", "image", "inspect", "--format", "{{index .RepoDigests 0}}", image],
             text=True,

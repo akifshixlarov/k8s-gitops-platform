@@ -1,4 +1,4 @@
-.PHONY: up down logs test lint hooks-install hooks-run hooks-update cluster-up cluster-down load-images addons deploy
+.PHONY: up down logs test lint hooks-install hooks-run hooks-update cluster-up cluster-down load-images addons deploy argocd-install argocd-app argocd-ui
 
 KUBECTL := kubectl --context kind-devops-platform
 PYTHON ?= python
@@ -37,6 +37,16 @@ cluster-down:
 
 load-images:
 	$(PYTHON) kind/load_images.py
+
+argocd-install:
+	helm repo add argo https://argoproj.github.io/argo-helm
+	helm upgrade --install argocd argo/argo-cd --version 10.20.12 --kube-context kind-devops-platform -n argocd --create-namespace -f argocd/values.yaml --wait --timeout 10m
+
+argocd-app:
+	$(KUBECTL) apply -f argocd/application.yaml
+
+argocd-ui:
+	$(KUBECTL) -n argocd port-forward --address 127.0.0.1 svc/argocd-server 8081:443
 
 addons:
 	$(KUBECTL) apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.12.0/deploy/static/provider/kind/deploy.yaml

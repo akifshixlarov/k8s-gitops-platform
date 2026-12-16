@@ -52,7 +52,7 @@ autoscaling:
   enabled: true
   minReplicas: 1
   maxReplicas: 3
-  targetCPUUtilizationPercentage: 75
+  targetCPUUtilizationPercentage: 70
 
 postgres:
   image: postgres:16.6-alpine

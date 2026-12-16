@@ -1,0 +1,43 @@
+global:
+  image:
+    repository: quay.io/argoproj/argocd
+    tag: v3.6.6
+    imagePullPolicy: IfNotPresent
+
+dex:
+  enabled: false
+notifications:
+  enabled: false
+applicationSet:
+  # Chart 10.20.12 renders this Deployment even with enabled=false.
+  replicas: 0
+
+configs:
+  cm:
+    timeout.reconciliation: 60s
+    timeout.reconciliation.jitter: 10s
+
+controller:
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 512Mi}
+repoServer:
+  resources:
+    requests: {cpu: 25m, memory: 64Mi}
+    limits: {memory: 384Mi}
+server:
+  resources:
+    requests: {cpu: 25m, memory: 64Mi}
+    limits: {memory: 256Mi}
+redis:
+  image:
+    repository: public.ecr.aws/docker/library/redis
+    tag: 8.6.4-alpine
+    imagePullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {memory: 128Mi}
+redisSecretInit:
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {memory: 128Mi}

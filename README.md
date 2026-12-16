@@ -4,7 +4,19 @@
 
 This URL shortener runs on a laptop with Docker Compose or a single-node kind cluster. Flask stores links in PostgreSQL, writes JSON logs to stdout, and exposes Prometheus metrics at `/metrics`.
 
-On pushes to `main` that trigger CI, GitHub Actions runs pre-commit, lint and tests, publishes the image to GHCR, then commits its seven-character tag to the Helm chart. Deployments are manual through Phase 3. Argo CD, Terraform and the monitoring stack are planned.
+On pushes to `main` that trigger CI, GitHub Actions runs pre-commit, lint and tests, publishes the image to GHCR, then commits its seven-character tag to the Helm chart. Argo CD watches `helm/app` on `main` and reconciles the cluster. Terraform and the monitoring stack are planned.
+
+```mermaid
+flowchart LR
+  A[App commit] --> B[GitHub Actions]
+  B -->|Publish SHA tag| C[GHCR]
+  B -->|Bot updates image.tag| D[main / helm/app]
+  E[Chart change] --> D
+  D -->|Poll| F[Argo CD]
+  F -->|Render Helm and sync| G[app namespace]
+  C -->|Pull image| G
+  G -->|Detect drift| F
+```
 
 ## Prerequisites
 
@@ -34,9 +46,12 @@ Use the sample credentials only for disposable local data. Keep `.env` and the v
 | Run hooks | `make hooks-run` | `.\app\.venv\Scripts\pre-commit.exe run --all-files` |
 | Update hooks | `make hooks-update` | `.\app\.venv\Scripts\pre-commit.exe autoupdate` |
 | Create cluster, preload images and install add-ons | `make cluster-up` | Run steps 1–3 below |
-| Preload add-on images | `make load-images` | `python kind/load_images.py` |
+| Preload pinned images | `make load-images` | `.\app\.venv\Scripts\python.exe kind/load_images.py` |
 | Apply add-ons to an existing cluster | `make addons` | Run step 3 below |
-| Deploy chart with a CI tag | `make deploy IMAGE_TAG=e2abf1c` | Run step 4 below |
+| Deploy manually before GitOps only | `make deploy IMAGE_TAG=e2abf1c` | Run step 4 below |
+| Install Argo CD | `make argocd-install` | See Phase 4, step 1 |
+| Register the app | `make argocd-app` | See Phase 4, step 2 |
+| Open a local HTTPS tunnel | `make argocd-ui` | See Phase 4, step 3 |
 | Delete cluster and local cluster data | `make cluster-down` | `kind delete cluster --name devops-platform` |
 
 ## Phase 3 setup in PowerShell
@@ -49,10 +64,10 @@ Use this pinned ingress controller only in an isolated local lab. Kubernetes [re
 kind create cluster --config kind/cluster.yaml
 ```
 
-**2. Load the controller, admission job and metrics-server images.** The [loader](kind/load_images.py) pulls the three pinned images with Docker and verifies the tags and digests inside the node.
+**2. Preload images.** The [loader](kind/load_images.py) reads the Argo CD, Redis and current app tags from their values files. It loads these alongside the ingress controller, admission job and metrics-server. The Python environment needs PyYAML from the development requirements.
 
 ```powershell
-python kind/load_images.py
+.\app\.venv\Scripts\python.exe kind/load_images.py
 ```
 
 **3. Install the add-ons.** Wait for admission setup before installing the app Ingress. The [kind overlay](kind/metrics-server/kustomization.yaml) adds `--kubelet-insecure-tls` once to metrics-server v0.7.2. This local exception applies to kubelet scraping only.
@@ -67,7 +82,7 @@ kubectl --context $ctx rollout status deployment/metrics-server -n kube-system -
 kubectl --context $ctx wait --for=condition=Available apiservice/v1beta1.metrics.k8s.io --timeout=120s
 ```
 
-**4. Deploy a published image.** The example uses a verified CI tag. For a newer build, use the seven-character tag from the bot's commit on `main`. Leave the bot-managed lines in `helm/app/values.yaml` intact. When your checkout already contains the desired SHA, `make deploy` uses it by default.
+**4. Optional manual deployment.** Skip directly to Phase 4 for GitOps. This example uses a verified CI tag. Leave the bot-managed lines in `helm/app/values.yaml` intact.
 
 ```powershell
 $tag = 'e2abf1c'
@@ -75,6 +90,62 @@ helm lint helm/app
 helm template url-shortener helm/app --set-string image.tag=$tag | Out-Null
 helm upgrade --install url-shortener ./helm/app --kube-context kind-devops-platform -n app --create-namespace --set-string image.tag=$tag --wait --timeout 180s
 ```
+
+## Phase 4 · GitOps with Argo CD
+
+**1. Install the controller.** Start with the cluster and add-ons from Phase 3. On an existing cluster, rerun the loader after pulling the latest bot commit. The [chart values](argocd/values.yaml) disable Dex and notifications and set the ApplicationSet controller to zero replicas. The four persistent workloads request 110m CPU and 288 MiB of memory in total.
+
+```powershell
+$ctx = 'kind-devops-platform'
+helm repo add argo https://argoproj.github.io/argo-helm
+.\app\.venv\Scripts\python.exe kind/load_images.py
+helm upgrade --install argocd argo/argo-cd --version 10.20.12 --kube-context $ctx -n argocd --create-namespace -f argocd/values.yaml --wait --timeout 10m
+kubectl --context $ctx get pods -n argocd
+```
+
+**2. Transfer ownership once.** Check the release list. Only remove the manual test release if it exists. This interrupts service until Argo CD syncs. Keep the PostgreSQL claim. On a fresh cluster, skip the uninstall.
+
+```powershell
+helm --kube-context $ctx list -n app
+# Only for the manual Phase 3 release
+helm --kube-context $ctx uninstall url-shortener -n app --wait --timeout 5m
+kubectl --context $ctx apply -f argocd/application.yaml
+kubectl --context $ctx get application -n argocd -w
+```
+
+Wait for `Synced` and `Healthy`. Argo CD renders the public repository's chart, creates the namespace, prunes removed resources and repairs drift. The Deployment omits `spec.replicas` when autoscaling is enabled, leaving replica control to the HPA. Avoid running `make deploy` once Argo CD owns the app.
+
+**3. Open the UI.** Keep the following command running and visit [https://127.0.0.1:8081](https://127.0.0.1:8081). The local server uses a self-signed certificate. Port 8080 remains available for the URL shortener.
+
+```powershell
+kubectl --context kind-devops-platform -n argocd port-forward --address 127.0.0.1 svc/argocd-server 8081:443
+```
+
+Sign in as `admin`. Run this in a private PowerShell window to retrieve the initial password. Keep it out of Git, logs and screenshots. Change it after first login.
+
+```powershell
+$encoded = kubectl --context kind-devops-platform -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}'
+[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($encoded))
+Remove-Variable encoded
+```
+
+### Check reconciliation
+
+Argo CD polls approximately every 60–70 seconds. Chart-only pushes skip the image workflow. A change to `autoscaling.targetCPUUtilizationPercentage` should appear in the HPA after sync. For application changes, compare the seven-character build SHA with the running image after the bot commits. New application tags are pulled from public GHCR on rollout.
+
+```powershell
+$ctx = 'kind-devops-platform'
+kubectl --context $ctx -n argocd get application url-shortener -o jsonpath='{.status.sync.revision}'
+kubectl --context $ctx -n app get hpa
+kubectl --context $ctx -n app get pods -l app.kubernetes.io/component=api -o jsonpath='{.items[*].spec.containers[*].image}'
+kubectl --context $ctx -n app get configmap url-shortener-config -o jsonpath='{.metadata.uid}'
+# Optional drift test in this local lab. The running app already has its environment.
+kubectl --context $ctx -n app delete configmap url-shortener-config
+kubectl --context $ctx -n app wait --for=create configmap/url-shortener-config --timeout=120s
+kubectl --context $ctx -n app get configmap url-shortener-config -o jsonpath='{.metadata.uid}'
+```
+
+A new ConfigMap UID and a healthy, synced Application show that Argo CD recreated the object.
 
 ## Verify the deployment
 
@@ -85,7 +156,7 @@ kubectl --context $ctx top pods -n app
 kubectl --context $ctx get hpa -n app
 ```
 
-The controller and metrics-server should show `1/1 Running`. Admission jobs finish as `Completed`. After the first metrics samples, the HPA should show a CPU percentage against its 75% target.
+The controller and metrics-server should show `1/1 Running`. Admission jobs finish as `Completed`. After the first metrics samples, the HPA should show a CPU percentage against its 70% target.
 
 Run the following through ingress. For Compose, change the port to `5000` or your configured host port.
 
@@ -122,7 +193,8 @@ Git hooks are configured in [.pre-commit-config.yaml](.pre-commit-config.yaml) a
 ## Known environment issues
 
 - **Windows port 80.** HTTP.sys occupies port 80 on the development laptop. [kind/cluster.yaml](kind/cluster.yaml) maps host `8080` to node `80` and `8443` to `443`. New clusters bind to `127.0.0.1`. Check older clusters with `docker port devops-platform-control-plane`. A binding to `0.0.0.0` publishes on all IPv4 interfaces. Changing the file leaves existing bindings in place.
-- **Registry TLS.** For `x509: certificate signed by unknown authority`, run the checks below. A public issuer alone cannot establish that a proxy intercepted TLS. If Docker pulls succeed and the node fails, rerun `make load-images` then `make addons` (PowerShell steps 2–3). If host pulls fail too, verify the proxy and CA chain with your network administrator. Trust only a verified inspection CA, restart Docker Desktop and retry the pull. Keep registry certificate verification enabled.
+- **Registry TLS.** On 16 December 2026, containerd inside kind rejected the certificate chain for `registry.k8s.io` with `x509: certificate signed by unknown authority`. The last recorded failure was at 08:43 UTC. The node pulled certgen successfully at 08:48 UTC. Later both clients saw Google Trust Services WR3 and the node reported `Verify return code: 0 (ok)`. The logs do not identify what changed the certificate chain or trust settings. TLS inspection remains unconfirmed.
+- **Preloading images.** If the host pull succeeds but the node cannot verify the registry, run `make load-images` then `make addons` (PowerShell steps 2–3). Docker pulls pinned images on the host, the loader imports them into kind and checks each tag and digest with `crictl inspecti`. This bypasses the failing node pull while preserving TLS verification. If the host also fails, check the issuer and correct the host or proxy trust chain before retrying.
 - **Missing content digest.** Docker Desktop can retain a multi-platform index while storing only amd64 layers. If kind reports `ctr: content digest ... not found`, the loader streams the images into the node's containerd with `--platform linux/amd64`. A registry certificate change will not resolve an absent image layer.
 - **PostgreSQL startup.** The startup probe allows 24 attempts five seconds apart after a ten-second delay. For restarts, capture `kubectl --context kind-devops-platform logs -n app url-shortener-postgres-0 --previous` and `kubectl --context kind-devops-platform describe pod -n app url-shortener-postgres-0` before the pod is replaced.
 

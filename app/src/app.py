@@ -141,7 +141,10 @@ def create_app(test_config: dict | None = None) -> Flask:
         entry.clicks += 1
         db.session.commit()
         REDIRECT_COUNT.inc()
-        return redirect(entry.original_url, code=302)
+        # Each visit must reach the app to update the link's click count.
+        response = redirect(entry.original_url, code=302)
+        response.cache_control.no_store = True
+        return response
 
     return app
 

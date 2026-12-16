@@ -18,6 +18,7 @@ def test_create_and_redirect_short_url(client):
     redirect_resp = client.get(f"/{short_code}")
     assert redirect_resp.status_code == 302
     assert redirect_resp.headers["Location"] == "https://kubernetes.io/docs/home/"
+    assert redirect_resp.cache_control.no_store is True
 
     stats_resp = client.get(f"/api/v1/urls/{short_code}")
     assert stats_resp.status_code == 200

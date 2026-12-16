@@ -2,7 +2,7 @@
 # Keep image.repository and image.tag at the top for the CI bot's sed update.
 image:
   repository: ghcr.io/akifshixlarov/k8s-gitops-platform
-  tag: "5f57750"
+  tag: "b531ab5"
   pullPolicy: IfNotPresent
 
 replicaCount: 1

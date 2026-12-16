@@ -1,0 +1,9 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Ignore local untracked environment and virtualenv directories"
+paths = [
+  '''^\.env$''',
+  '''^app/\.venv/''',
+]

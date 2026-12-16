@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+tests/
+.flake8
+pytest.ini
+requirements-dev.txt
+*.db
+.git/

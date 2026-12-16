@@ -1,0 +1,6 @@
+# Minimal Helm values for Phase 2 CI image tag updates.
+# Full chart templates and configuration will be added in Phase 3.
+image:
+  repository: ghcr.io/akifshixlarov/k8s-gitops-platform
+  tag: "latest"
+  pullPolicy: IfNotPresent

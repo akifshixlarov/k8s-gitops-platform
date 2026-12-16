@@ -1,0 +1,22 @@
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: devops-platform
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.31.4
+    kubeadmConfigPatches:
+      - |
+        kind: InitConfiguration
+        nodeRegistration:
+          kubeletExtraArgs:
+            node-labels: "ingress-ready=true"
+    extraPortMappings:
+      # Map container 80/443 to host 8080/8443 (port 80 is often reserved by Windows HTTP.sys)
+      - containerPort: 80
+        listenAddress: "127.0.0.1"
+        hostPort: 8080
+        protocol: TCP
+      - containerPort: 443
+        listenAddress: "127.0.0.1"
+        hostPort: 8443
+        protocol: TCP

@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 from flask import Flask, Response, g, jsonify, redirect, request
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from src.logging_config import configure_logging
 from src.metrics import REDIRECT_COUNT, REQUEST_COUNT, REQUEST_LATENCY
@@ -44,7 +45,11 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     db.init_app(app)
     with app.app_context():
-        db.create_all()
+        try:
+            db.create_all()
+        except IntegrityError:
+            # Two Gunicorn workers may race on first boot to create tables.
+            db.session.rollback()
 
     @app.before_request
     def start_timer() -> None:

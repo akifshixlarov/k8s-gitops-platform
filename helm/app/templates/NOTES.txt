@@ -1,0 +1,4 @@
+URL Shortener deployed!
+Verify endpoints via ingress:
+  curl http://localhost:8080/health
+  curl http://localhost:8080/metrics

@@ -14,7 +14,8 @@ services:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-shortener} -d ${POSTGRES_DB:-url_shortener}"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      start_period: 20s
+      retries: 10
     restart: unless-stopped
 
   app:

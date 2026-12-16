@@ -43,12 +43,15 @@ jobs:
       - name: Install dev dependencies
         run: pip install -r app/requirements-dev.txt
 
+      - name: Confirm Helm is available
+        run: helm version
+
       - name: Run pre-commit
         env:
           # Docker-based hooks (gitleaks-docker, hadolint-docker, actionlint-docker)
-          # run in CI on ubuntu-latest. Skip only local-binary hooks whose tools
-          # (terraform, helm) are not installed in the base runner during Phase 2.
-          SKIP: terraform_fmt,terraform_validate,helm-lint
+          # and helm-lint run in CI on ubuntu-latest. Skip only terraform hooks
+          # while terraform/ does not exist yet (Phase 5).
+          SKIP: terraform_fmt,terraform_validate
         run: pre-commit run --all-files
 
   lint:

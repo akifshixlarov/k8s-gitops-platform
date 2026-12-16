@@ -2,5 +2,5 @@
 # Full chart templates and configuration will be added in Phase 3.
 image:
   repository: ghcr.io/akifshixlarov/k8s-gitops-platform
-  tag: "latest"
+  tag: "e2abf1c"
   pullPolicy: IfNotPresent

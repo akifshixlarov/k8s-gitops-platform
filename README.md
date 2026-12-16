@@ -4,7 +4,9 @@
 
 This URL shortener runs on a laptop with Docker Compose or a single-node kind cluster. Flask stores links in PostgreSQL, writes JSON logs to stdout, and exposes Prometheus metrics at `/metrics`.
 
-On pushes to `main` that trigger CI, GitHub Actions runs pre-commit, lint and tests, publishes the image to GHCR, then commits its seven-character tag to the Helm chart. Argo CD watches `helm/app` on `main` and reconciles the cluster. Terraform and the monitoring stack are planned.
+On pushes to `main` that trigger CI, GitHub Actions runs pre-commit, lint and tests, publishes the image to GHCR, then commits its seven-character tag to the Helm chart. Argo CD watches `helm/app` on `main` and reconciles the cluster.
+
+**Phase 5A is plan-only.** The [Terraform guide](terraform/README.md) covers the cluster root, isolated validation and migration risks. The existing kind cluster remains manually provisioned. There is no Terraform platform root yet.
 
 ```mermaid
 flowchart LR
@@ -23,6 +25,7 @@ flowchart LR
 - Docker Desktop running Linux containers on an x86-64 host, Python 3.12, and Git.
 - For Kubernetes, install kind, kubectl and Helm. The verified setup used kind v0.33.0, Kubernetes v1.31.4 and Helm v4.3.0.
 - GNU Make is optional. The PowerShell commands below run from the repository root.
+- Install Terraform 1.17.3 for the infrastructure checks. Run `make tf-validate` or use the [PowerShell and Bash commands](terraform/README.md#validation).
 - On an 8 GB laptop, stop Compose with `docker compose stop` before starting kind if memory is tight.
 
 ## Local setup
@@ -187,19 +190,38 @@ Git hooks are configured in [.pre-commit-config.yaml](.pre-commit-config.yaml) a
 - **`gitleaks`** — Scans the working tree for hardcoded secrets and API tokens.
 - **`hadolint-docker`** — Lints `app/Dockerfile` for Dockerfile best practices (requires Docker Desktop).
 - **`actionlint-docker`** — Validates `.github/workflows/` syntax and expressions (requires Docker Desktop).
-- **`terraform_fmt` / `terraform_validate`** — Formats and validates `terraform/` HCL (active from Phase 5; requires `terraform` CLI).
+- **`terraform_fmt`, `terraform_init`, `terraform_validate`** — Check recursive formatting, initialize the cluster root with the backend disabled and a read-only lock file, then validate without a cluster.
 - **`helm-lint`** — Lints `helm/app` when `Chart.yaml` is present (active from Phase 3; requires `helm` CLI).
 
 ## Known environment issues
 
 - **Windows port 80.** HTTP.sys occupies port 80 on the development laptop. [kind/cluster.yaml](kind/cluster.yaml) maps host `8080` to node `80` and `8443` to `443`. New clusters bind to `127.0.0.1`. Check older clusters with `docker port devops-platform-control-plane`. A binding to `0.0.0.0` publishes on all IPv4 interfaces. Changing the file leaves existing bindings in place.
-- **Registry TLS.** On 16 December 2026, containerd inside kind rejected the certificate chain for `registry.k8s.io` with `x509: certificate signed by unknown authority`. The last recorded failure was at 08:43 UTC. The node pulled certgen successfully at 08:48 UTC. Later both clients saw Google Trust Services WR3 and the node reported `Verify return code: 0 (ok)`. The logs do not identify what changed the certificate chain or trust settings. TLS inspection remains unconfirmed.
-- **Preloading images.** If the host pull succeeds but the node cannot verify the registry, run `make load-images` then `make addons` (PowerShell steps 2–3). Docker pulls pinned images on the host, the loader imports them into kind and checks each tag and digest with `crictl inspecti`. This bypasses the failing node pull while preserving TLS verification. If the host also fails, check the issuer and correct the host or proxy trust chain before retrying.
 - **Missing content digest.** Docker Desktop can retain a multi-platform index while storing only amd64 layers. If kind reports `ctr: content digest ... not found`, the loader streams the images into the node's containerd with `--platform linux/amd64`. A registry certificate change will not resolve an absent image layer.
 - **PostgreSQL startup.** The startup probe allows 24 attempts five seconds apart after a ten-second delay. For restarts, capture `kubectl --context kind-devops-platform logs -n app url-shortener-postgres-0 --previous` and `kubectl --context kind-devops-platform describe pod -n app url-shortener-postgres-0` before the pod is replaced.
 
+### Registry TLS errors on a specific network
+
+On 16 December 2026, containerd inside kind failed to pull images from `registry.k8s.io` with `x509: certificate signed by unknown authority`. The failure was specific to the previous internet connection and cleared after switching networks. We did not capture the certificate issuer during the failure, so the root cause remains unconfirmed. TLS interception or network filtering could explain the behavior.
+
+**If it happens again**, capture the issuer and subject on the affected network before switching connections. Run this in Git Bash or Linux, then repeat it on a working network and compare the results.
+
+```bash
+openssl s_client -connect registry.k8s.io:443 -servername registry.k8s.io </dev/null 2>/dev/null | openssl x509 -noout -issuer -subject
+```
+
+If the issuer is a local proxy or antivirus product instead of a well-known public certificate authority (CA), that suggests TLS interception. An unfamiliar issuer name alone does not prove it.
+
+In PowerShell, compare the host certificate with the one the kind node sees and test the Docker pull.
+
 ```powershell
-docker pull registry.k8s.io/pause:3.10
 '' | openssl s_client -connect registry.k8s.io:443 -servername registry.k8s.io 2>$null | openssl x509 -noout -issuer -subject
 docker exec devops-platform-control-plane sh -c 'openssl s_client -connect registry.k8s.io:443 -servername registry.k8s.io </dev/null 2>&1' | Select-String 'issuer=|subject=|Verify return code'
+docker pull registry.k8s.io/pause:3.10
 ```
+
+**Workarounds**
+
+- Switch to another network or a phone hotspot and retry the pull.
+- Check whether a VPN or antivirus HTTPS scanning changes the certificate issuer. Keep registry TLS verification enabled.
+- If Docker on the host can pull images but the kind node cannot, run `make load-images` followed by `make addons` (Phase 3 PowerShell steps 2–3). The loader imports the pinned images into kind and verifies their tags and digests. If the host pull also fails, switch networks first.
+- Terraform support for `preload_images` is planned for Phase 5. Until then, use the Makefile or PowerShell workflow.

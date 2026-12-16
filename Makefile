@@ -2,6 +2,8 @@
 
 KUBECTL := kubectl --context kind-devops-platform
 PYTHON ?= python
+KIND_CLUSTER ?= devops-platform
+TF_CLUSTER := terraform -chdir=terraform/cluster
 
 up:
 	docker compose up -d --build
@@ -36,7 +38,17 @@ cluster-down:
 	kind delete cluster --name devops-platform
 
 load-images:
-	$(PYTHON) kind/load_images.py
+	$(PYTHON) kind/load_images.py --cluster "$(KIND_CLUSTER)"
+
+.PHONY: tf-init tf-fmt-check tf-validate
+tf-init:
+	$(TF_CLUSTER) init -backend=false -lockfile=readonly -input=false
+
+tf-fmt-check:
+	terraform -chdir=terraform fmt -check -recursive
+
+tf-validate: tf-init tf-fmt-check
+	$(TF_CLUSTER) validate
 
 argocd-install:
 	helm repo add argo https://argoproj.github.io/argo-helm

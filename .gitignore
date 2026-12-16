@@ -4,12 +4,49 @@
 !.env.example
 
 # Terraform
-*.tfstate
-*.tfstate.*
+*.tfstate*
 .terraform/
-.terraform.lock.hcl
-terraform.tfvars
+# Keep .terraform.lock.hcl in Git for each root.
+*.tfvars
 *.tfvars.json
+*.tfvars.local
+*.tfplan
+*.tfplan.*
+*.plan
+tfplan
+tfplan.*
+terraform/**/plan
+crash.log
+crash.*.log
+*.kubeconfig
+kubeconfig
+terraform/**/*-config
+*.tfbackend
+.terraformrc
+terraform.rc
+credentials.tfrc.json
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Local credentials, backups and scratch output
+.kube/
+*.key
+*.pem
+*.pfx
+*.p12
+*.bak
+*.backup
+*.dump
+*.sql
+*.sql.gz
+backups/
+*.tmp
+*.temp
+*.log
+*.swp
+*~
 
 # Python
 __pycache__/

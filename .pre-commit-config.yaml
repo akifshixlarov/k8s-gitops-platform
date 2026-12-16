@@ -53,13 +53,27 @@ repos:
       - id: actionlint-docker
         files: ^\.github/workflows/
 
-  - repo: https://github.com/antonbabenko/pre-commit-terraform
-    rev: v1.96.1
+  # Native CLI entries work in Windows PowerShell and Linux without a Bash wrapper.
+  - repo: local
     hooks:
       - id: terraform_fmt
-        files: ^terraform/
+        name: terraform fmt -check
+        language: system
+        entry: terraform -chdir=terraform fmt -check -recursive
+        pass_filenames: false
+        files: ^terraform/.*\.tf$
+      - id: terraform_init
+        name: terraform init (cluster, backend disabled)
+        language: system
+        entry: terraform -chdir=terraform/cluster init -backend=false -lockfile=readonly -input=false
+        pass_filenames: false
+        files: &cluster_inputs ^(terraform/cluster/.*(\.tf|\.terraform\.lock\.hcl)|kind/cluster\.yaml)$
       - id: terraform_validate
-        files: ^terraform/
+        name: terraform validate (cluster)
+        language: system
+        entry: terraform -chdir=terraform/cluster validate
+        pass_filenames: false
+        files: *cluster_inputs
 
   - repo: local
     hooks:
